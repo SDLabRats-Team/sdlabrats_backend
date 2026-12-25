@@ -94,6 +94,17 @@ def _without_password(user_data):
     user_data.pop('password', None)
     return user_data
 
+
+# What one account may not read about another in the user list, unless it is staff
+_PRIVATE_FIELDS = ('email', 'sid', 'grade_data', 'ap_exam', 'game_profile')
+
+
+def _without_private_fields(user_data):
+    """Strip what is between a user and staff (contact details, grades, exam scores)."""
+    for field in _PRIVATE_FIELDS:
+        user_data.pop(field, None)
+    return user_data
+
 class UserAPI:
     class _ID(Resource):  # Individual identification API operation
         @token_required()
@@ -235,8 +246,9 @@ class UserAPI:
                     # Check if user was actually created in database despite create() returning None
                     db_user = User.query.filter_by(_uid=uid).first()
                     if db_user:
-                        #print(f"User exists in DB but create returned None: {db_user.uid}")
-                        return jsonify(_without_password(db_user.read()))  # Return the user anyway
+                        # The name is taken: say so, and show nothing about that account (its email,
+                        # role, school or grades), whatever the account type
+                        return {'message': f'User ID {uid} already exists. Log in with it to come back.'}, 409
                     else:
                         return {'message': f'Processed {name}, either a format error or User ID {uid} is duplicate'}, 400
 
@@ -290,6 +302,8 @@ class UserAPI:
             json_ready = []
             for user in users:
                 user_data = _without_password(user.read())
+                if current_user.id != user.id and current_user.role not in ('Admin', 'Teacher'):
+                    _without_private_fields(user_data)
                 # Add access control
                 if current_user.role == 'Admin' or current_user.id == user.id:
                     user_data['access'] = ['rw'] # read-write access control 
@@ -531,8 +545,7 @@ class UserAPI:
                                 path='/',
                                 samesite='Lax'
                             )
-                        print(f"Token set: {token}")
-                        return resp 
+                        return resp
                     except Exception as e:
                         return {
                                         "error": "Something went wrong",
@@ -813,7 +826,8 @@ class UserAPI:
                     # Check if user was actually created in database
                     db_user = User.query.filter_by(_uid=uid).first()
                     if db_user:
-                        return jsonify(_without_password(db_user.read()))
+                        # The name is taken: say so, and show nothing about that account
+                        return {'message': f'User ID {uid} already exists. Log in with it to come back.'}, 409
                     else:
                         return {'message': f'Failed to create guest account for {uid}, username may already exist'}, 400
 
